@@ -32,6 +32,11 @@ ln -s "$(pwd)/codex-plan-review" ~/.claude/skills/codex-plan-review
 | [kicad-design-review](kicad-design-review/) | KiCad PCB schematic review. Python extractor produces deterministic structured facts (BOM × netlist × schematic × positions, with confidence flags); skill synthesizes the human-readable design-review report. |
 | [pdf-sidecar](pdf-sidecar/) | Extract a PDF into a cached sidecar of markdown + images so Claude reads the markdown instead of paying tokens to re-read the raw PDF on every session. Marker backend by default, Docling on `--high-fidelity`. Built-in verification gate compares baseline word/image counts against what the backend actually emitted. |
 | [power](power/) | Switch, power-cycle, and measure lab power outlets across devices — Tapo P316M strips over the LAN (python-kasa) and Zigbee plugs via Zigbee2MQTT — with shared outlet aliases, wait-for-boot cycling, per-outlet W/V/A, and CSV logging. CLI plus an importable `labpower` Python module. |
+| [interview](interview/) | Requirements interview before work starts: a few questions per turn with proposed defaults, a visible open-items list, and a short brief the user confirms. Invoke with `/interview`. |
+| [better-ui](better-ui/) | Audit and improve an existing interface — hierarchy, affordance, feedback, states, tooltips, keyboard, contrast, responsiveness — within the project's design system, with browser-verified fixes. Ships an audit checklist. Invoke with `/better-ui`. |
+| [animate](animate/) | Motion best practices for apps: purpose, durations, easing, compositor-only properties, FLIP, rAF loops, View Transitions, reduced motion, and the "never animate a measurement" rule for instrument UIs. Ships a cheat sheet with snippets. Invoke with `/animate`. |
+| [codex](codex/) | Spawn a Codex CLI agent as a delegate (research, bounded implementation, background tasks) in read-only or workspace-write / worktree mode; collects prompt, final message, event stream, and metadata per run; Claude verifies the result before reporting. Invoke with `/codex`. |
+| [ste](ste/) | Write in Simplified Technical English (ASD-STE100 style): short sentences, one instruction each, active voice, one meaning per word, no idioms or filler. Session-wide or per document; code and quotes untouched. Ships a word-choice list. Invoke with `/ste`. |
 
 ## Dependencies
 
@@ -41,6 +46,8 @@ ln -s "$(pwd)/codex-plan-review" ~/.claude/skills/codex-plan-review
 - **nano-banana-artwork** requires a Google AI Studio API key (`GOOGLE_GENAI_API_KEY`).
 - **pdf-sidecar** requires `uv` (for PEP 723 inline-deps). The default invocation is `uv run --script --with marker-pdf bin/pdf-sidecar.py paper.pdf`; `--high-fidelity` uses Docling instead (`--with docling`). Both backends are pulled lazily — only `pypdf` is in the script's PEP 723 header (used for the cheap baseline pass that detects scanned PDFs and seeds verification).
 - **power** requires `uv` (the `bin/power` wrapper runs the package from its own `.venv/`; python-kasa is pinned to its unreleased TPAP branch, fetched from GitHub on first sync). Tapo strips need to be reachable on the LAN. Zigbee plugs need a Zigbee coordinator dongle plus Mosquitto and Zigbee2MQTT running locally (setup in the skill's `SKILL.md`).
+
+- **codex** requires the Codex CLI (`codex` on PATH) and a signed-in ChatGPT/OpenAI account; defaults to model `gpt-6-astra` (override with `CODEX_MODEL` or `--model`). The `interview`, `better-ui`, `animate`, and `ste` skills have no dependencies.
 
 Skills that need additional setup describe it in their own `SKILL.md` body.
 
