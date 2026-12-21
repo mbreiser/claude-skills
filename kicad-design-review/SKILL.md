@@ -1,6 +1,6 @@
 ---
 name: kicad-design-review
-description: Produce a structured design-review report for a KiCad PCB project — local path or GitHub-hosted. Runs a deterministic Python extractor (BOM × netlist × positions × schematic) to produce structured JSON facts, then synthesizes a human-readable report with executive summary, peripheral reference table, open questions, and documentation-quality observations. Use when the user asks for a "KiCad review", "PCB design review", "what's on this board", "schematic audit", "bring-up reference", "pin-out summary", or wants to interrogate a KiCad project to find pin maps, BOM-confirmed parts, or schematic-vs-doc discrepancies. Do NOT use for `.kicad_pcb` layout review (impedance, stackup, DFM) — that's a different problem.
+description: Produce a structured design-review report for a KiCad PCB project — local path or GitHub-hosted. Runs a deterministic Python extractor (BOM × netlist × positions × schematic) to produce structured JSON facts, then synthesizes a human-readable report with executive summary, peripheral reference table, open questions, and documentation-quality observations. Use when the user asks for a "KiCad review", "PCB design review", "what's on this board", "schematic audit", "bring-up reference", "pin-out summary", or wants to interrogate a KiCad project to find pin maps, BOM-confirmed parts, or schematic-vs-doc discrepancies. Also use to compare two revisions of a board or to check a schematic change ("what changed between these two schematics", "did the edit do what we wanted"), and for net tracing; these use the kicad-happy analyzers when that plugin is installed. Do NOT use for `.kicad_pcb` layout review (impedance, stackup, DFM) — that's a different problem.
 ---
 
 # KiCad PCB Design Review
@@ -23,7 +23,7 @@ The user wants a structured review of a KiCad PCB project. Triggers include:
 
 - `.kicad_pcb` layout / manufacturing review (impedance, stackup, DRC, gerber generation) — that's outside scope
 - BOM cost analysis or supplier substitution — extractor reports parts but doesn't price them
-- Comparing two revisions of the same board (v1.1 candidate, not in v1)
+- Comparing two revisions of the same board with `kicad-extract.py` alone: use the kicad-happy diff below
 - Reconciling KiCad source against an *existing* markdown design doc — that's `kicad-design-review`'s reconcile mode (v1.1 candidate; not implemented)
 
 ## What a KiCad project is
@@ -130,6 +130,61 @@ Save to `.kicad-review/report-<timestamp>.md`. Print inline to the conversation.
 
 Don't modify any project source files. Don't commit anything in `.kicad-review/`.
 
+## kicad-happy layer: full nets, net tracing, revision diffs
+
+[kicad-happy](https://github.com/aklofas/kicad-happy) is a separate plugin (MIT, pure Python 3.10+, no dependencies). Its analyzers read the `.kicad_sch` and `.kicad_pcb` files directly, so they work without production extracts, give untruncated net names, and finish in 2 to 4 s per board. Use them for three things this skill's extractor cannot do. Tested 2026-12-20 at commit `84dd153` on the G6 arena 10-14 and 10-10 v2.
+
+### Locate the scripts
+
+```bash
+KH="${KICAD_HAPPY_SCRIPTS:-$(find ~/.claude/plugins -type f -name analyze_schematic.py -path '*skills/kicad/scripts/*' 2>/dev/null | head -1 | xargs -I{} dirname {})}"
+test -f "$KH/analyze_schematic.py" && echo "kicad-happy: $KH" || echo "kicad-happy not installed"
+```
+
+If it is not installed, say so, carry on with `kicad-extract.py` alone, and tell the user the install commands (`/plugin marketplace add aklofas/kicad-happy`, then `/plugin install kicad-happy@kicad-happy`). Do not clone and run it yourself without asking.
+
+### Rules
+
+- **Never write into the KiCad project.** Always pass `--output` with a path under `.kicad-review/` (or a scratch folder). Do not use `--analysis-dir` inside the project.
+- **Review a ref without touching the checkout:** export a copy first, then analyze the copy.
+
+  ```bash
+  mkdir -p .kicad-review/src-<ref> && git -C <repo> archive <ref> <project-dir> | tar -x -C .kicad-review/src-<ref>
+  ```
+
+- **Stay offline.** Do not pass `--lifecycle` and do not use the distributor skills unless the user asks; those call external services.
+- Run with `python3 -I`.
+
+### Extraction and net tracing
+
+```bash
+python3 -I "$KH/analyze_schematic.py" <root>.kicad_sch --output .kicad-review/<name>.sch.json
+python3 -I "$KH/analyze_pcb.py" <board>.kicad_pcb --full --schematic .kicad-review/<name>.sch.json --output .kicad-review/<name>.pcb.json
+```
+
+The schematic JSON is large (about 40 MB for a 570-part board). Do not read it whole: query it with a short Python or `jq` call. Useful keys: `components`, `nets` (full names, each with its pins), `rail_voltages`, `subcircuits`, `ic_pin_analysis`, `protocol_compliance`, `design_analysis.cross_domain_signals`, `findings`.
+
+### Revision diff (after any schematic change, and for "what changed")
+
+Analyze both revisions as above, then:
+
+```bash
+python3 -I "$KH/diff_analysis.py" .kicad-review/<old>.sch.json .kicad-review/<new>.sch.json --text
+```
+
+The text report lists added and removed parts, changed values, and count changes. Check it against the intended change list: every intended change present, nothing else changed. The `--text` output is cut short ("... and N more changes"); drop `--text` and read the JSON when the full list matters.
+
+### How far to trust its findings
+
+- **Extraction and diffs: reliable.** On the 10-14 the diff listed the intended schematic changes correctly.
+- **The findings list: hints only, never a review.** Of eight known schematic faults on the 10-14 it flagged one (a 5 V I2C device on 3.3 V pull-ups), and that sat in `protocol_compliance`, not in the top findings. It detects op-amps, dividers and clamp diodes but draws no conclusion about ranges, references or current limits. The circuit review stays your job.
+- **Known noise on boards like ours:** "connector has no ground pins", the MPN-coverage error (boards that carry LCSC numbers in place of MPNs), via-in-pad warnings by the hundred, courtyard overhang of edge connectors, clamp diodes labeled as reverse-polarity protection. Do not pass these on as findings without checking.
+- It is read-only for schematics, with one exception outside this skill: the `bom` skill's `edit_properties.py` writes symbol properties into `.kicad_sch` files. Never run that on a repo without the user's explicit request.
+
+### Optional: pre-order check
+
+`fab_release_gate.py -s <sch.json> -p <pcb.json> --text` gives a pass/fail list (routing complete, footprints assigned, net and part counts consistent between schematic and board, DFM limits, revision marking). Useful as a last look before an order. Expect it to fail on MPN coverage and on DNP count differences for boards like ours; report those as expected, not as blockers.
+
 ## Output format
 
 ```markdown
@@ -226,4 +281,5 @@ For zero-prompt invocation, suggest the user add to `~/.claude/settings.json`:
 - GPIO-name resolution (e.g. footprint pin 56 → "GP45") requires `.kicad_sym` library parsing — not implemented; consumers map externally using package pinout references.
 - Wire-trace through passive transit (follow R25 → other terminal → fan-out → panels) is not implemented. Production extracts cover ~80 % of typical questions; the rest needs schematic graph BFS (v1.1).
 - Tested against KiCad 7.x output. Newer schemas may parse but with degraded fidelity.
+- For full net names, net tracing and revision diffs, use the kicad-happy layer above; the first three limitations here apply only to `kicad-extract.py`.
 - v1 is greenfield-review-only. Reconciling against an existing markdown doc is v1.1.
